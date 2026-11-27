@@ -152,6 +152,8 @@ class AppController extends ChangeNotifier {
     await MigrateHandled();
     await LoadLegacy();
     await LoadVaultAccounts();
+    NormalizeCurrentAccount();
+    await PruneLegacyAccounts();
     if (Vault.Data['nsoAuthToken'] is Map) {
       final Auth = Map<String, dynamic>.from(Vault.Data['nsoAuthToken'] as Map);
       if ((Auth['expiresAt'] as num?)?.toInt() != null && (Auth['expiresAt'] as num).toInt() > DateTime.now().millisecondsSinceEpoch) {

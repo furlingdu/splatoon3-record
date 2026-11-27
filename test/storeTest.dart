@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:splatoon3record/domain/models.dart';
+import 'package:splatoon3record/store/legacy.dart';
 import 'package:splatoon3record/store/secrets.dart';
 import 'package:splatoon3record/store/storage.dart';
 
@@ -118,6 +119,31 @@ void main() {
     }
     expect(Entries.where((Item) => Item.path.endsWith('.tmp')).isEmpty, true);
     expect((await ArchiveStore(Directories).Load()).length, 8);
+  });
+
+  test('Legacy secret is imported once and never resurrects deleted accounts', () {
+    final Old = <String, dynamic>{
+      'nsoSession': 'session',
+      'nsoToken': <String, dynamic>{'expiresAt': 1},
+    };
+    expect(LegacySecret.NeedsMigration(<String, dynamic>{}, Old), true);
+    expect(LegacySecret.NeedsMigration(<String, dynamic>{'nsoAccounts': <dynamic>[]}, Old), false);
+    expect(LegacySecret.NeedsMigration(<String, dynamic>{}, null), false);
+    expect(LegacySecret.NeedsMigration(<String, dynamic>{'legacyMigrated': true}, Old), false);
+  });
+
+  test('Only rejected imported accounts are pruned', () {
+    NSOAccount Account(String Id, {bool NeedsAuth = false}) => NSOAccount(
+          Id: Id,
+          Nickname: Id,
+          Session: 'session',
+          Token: NSOToken(BulletToken: '', GToken: '', Language: 'zh-CN', Country: 'CN', UserAgent: '', ExpiresAt: 0),
+          AddedAt: 1,
+          NeedsAuth: NeedsAuth,
+        );
+    expect(LegacySecret.IsStaleImport(Account('legacy', NeedsAuth: true)), true);
+    expect(LegacySecret.IsStaleImport(Account('legacy')), false);
+    expect(LegacySecret.IsStaleImport(Account('d49ef1f6e11ab15c', NeedsAuth: true)), false);
   });
 }
 

@@ -9,6 +9,27 @@ import 'package:ffi/ffi.dart';
 import '../domain/models.dart';
 
 class LegacySecret {
+  /// The id [Accounts] gives the single account of the old secret layout. The
+  /// login flow always uses the Nintendo account id, so this id only ever marks
+  /// an imported leftover.
+  static const String MigratedId = 'legacy';
+
+  /// Whether the old secret file still has to be imported into the vault.
+  ///
+  /// `secrets.json` belongs to the Electron build and is never rewritten, so
+  /// importing it again once the vault owns the account list would resurrect
+  /// accounts the user deleted.
+  static bool NeedsMigration(Map<String, dynamic> Vault, Map<String, dynamic>? Secret) {
+    if (Secret == null) return false;
+    if (Vault['legacyMigrated'] == true) return false;
+    return Vault['nsoAccounts'] is! List;
+  }
+
+  /// An imported account whose session Nintendo permanently rejected: it cannot
+  /// be refreshed, and logging in again creates a fresh account, so keeping it
+  /// only leaves a permanent error entry in the binding page.
+  static bool IsStaleImport(NSOAccount Account) => Account.Id == MigratedId && Account.NeedsAuth;
+
   static Future<Map<String, dynamic>?> Load(AppDirectories Directories) async {
     if (!Platform.isWindows) return null;
     try {
@@ -137,7 +158,7 @@ class LegacySecret {
       }
     } else if (Secret['nsoSession'] is String && Secret['nsoToken'] is Map) {
       final Account = NSOAccount(
-        Id: 'legacy',
+        Id: MigratedId,
         Nickname: 'Nintendo 账号',
         Session: Secret['nsoSession'] as String,
         Token: NSOToken.FromMap(Map<String, dynamic>.from(Secret['nsoToken'] as Map)),

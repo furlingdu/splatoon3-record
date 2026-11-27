@@ -4,9 +4,59 @@ extension AppNSOFlow on AppController {
   Future<void> LoadLegacy() async {
     Legacy = await LegacySecret.Load(Directories);
     if (Legacy == null) return;
-    Accounts = LegacySecret.Accounts(Legacy!);
-    CurrentNSOId = LegacySecret.Current(Legacy!);
-    if (CurrentNSOId == null && Accounts.isNotEmpty) CurrentNSOId = Accounts.first.Id;
+    if (Vault.Data['legacyMigrated'] == true) return;
+    final Import = LegacySecret.NeedsMigration(Vault.Data, Legacy);
+    if (Import) {
+      for (final Account in LegacySecret.Accounts(Legacy!)) {
+        if (Accounts.any((Item) => Item.Id == Account.Id)) continue;
+        Accounts.add(Account);
+      }
+      if (CurrentNSOId == null) CurrentNSOId = LegacySecret.Current(Legacy!);
+      NormalizeCurrentAccount();
+    }
+    final Data = Map<String, dynamic>.from(Vault.Data);
+    Data['legacyMigrated'] = true;
+    if (Import) {
+      Data['nsoAccounts'] = Accounts.map((Item) => Item.ToMap()).toList();
+      if (CurrentNSOId != null) Data['currentNSOAccountId'] = CurrentNSOId;
+    }
+    try {
+      await Vault.Save(Data);
+    } catch (Cause) {
+      await Logs.App('legacy migrate save failed $Cause');
+    }
+  }
+
+  /// Drops imported accounts whose session Nintendo rejected, leaving the other
+  /// accounts untouched.
+  Future<void> PruneLegacyAccounts() async {
+    final Removed = Accounts.where(LegacySecret.IsStaleImport).toList();
+    if (Removed.isEmpty || Removed.length == Accounts.length) return;
+    Accounts.removeWhere(LegacySecret.IsStaleImport);
+    NormalizeCurrentAccount();
+    final Data = Map<String, dynamic>.from(Vault.Data);
+    Data['nsoAccounts'] = Accounts.map((Item) => Item.ToMap()).toList();
+    Data['currentNSOAccountId'] = CurrentNSOId;
+    if (Data['nsoSessions'] is Map) {
+      final Sessions = Map<String, dynamic>.from(Data['nsoSessions'] as Map);
+      for (final Account in Removed) {
+        Sessions.remove(Account.Id);
+      }
+      Data['nsoSessions'] = Sessions;
+    }
+    try {
+      await Vault.Save(Data);
+      await Logs.App('nso prune stale id=${Removed.map((Item) => Item.Id).join(',')} left=${Accounts.length}');
+    } catch (Cause) {
+      await Logs.App('nso prune save failed $Cause');
+    }
+  }
+
+  /// Keeps [CurrentNSOId] pointing at a bound account after a deletion or a
+  /// legacy import.
+  void NormalizeCurrentAccount() {
+    if (CurrentNSOId != null && Accounts.any((Item) => Item.Id == CurrentNSOId)) return;
+    CurrentNSOId = Accounts.isEmpty ? null : Accounts.first.Id;
   }
 
   String? NSOName() {
@@ -180,6 +230,7 @@ extension AppNSOFlow on AppController {
       NSOErrorText = null;
       final Data = Map<String, dynamic>.from(Vault.Data);
       Data.remove('nsoAuth');
+      Data['currentNSOAccountId'] = CurrentNSOId;
       final Sessions = Data['nsoSessions'] is Map ? Map<String, dynamic>.from(Data['nsoSessions'] as Map) : <String, dynamic>{};
       Sessions[Account.Id] = <String, dynamic>{
         'gToken': Session.GToken,
@@ -218,6 +269,9 @@ extension AppNSOFlow on AppController {
         PendingAuth = NSOAuthRequest(Url: '${Auth['url'] ?? ''}', State: '${Auth['state'] ?? ''}', Verifier: '${Auth['verifier'] ?? ''}');
       }
     }
+    if (Vault.Data['currentNSOAccountId'] is String) {
+      CurrentNSOId = Vault.Data['currentNSOAccountId'] as String;
+    }
     if (Vault.Data['nsoAccounts'] is! List) return;
     final Items = Vault.Data['nsoAccounts'] as List;
     for (final Item in Items) {
@@ -227,7 +281,7 @@ extension AppNSOFlow on AppController {
       final Index = Accounts.indexWhere((Value) => Value.Id == Account.Id);
       if (Index >= 0) Accounts[Index] = Account; else Accounts.add(Account);
     }
-    if (CurrentNSOId == null && Accounts.isNotEmpty) CurrentNSOId = Accounts.first.Id;
+    NormalizeCurrentAccount();
   }
 
   Future<void> SaveVaultAccounts() async {
@@ -423,6 +477,13 @@ extension AppNSOFlow on AppController {
   Future<void> SelectNSOAccount(String Id) async {
     if (!Accounts.any((Item) => Item.Id == Id)) return;
     CurrentNSOId = Id;
+    final Data = Map<String, dynamic>.from(Vault.Data);
+    Data['currentNSOAccountId'] = Id;
+    try {
+      await Vault.Save(Data);
+    } catch (Cause) {
+      await Logs.App('nso select save failed id=$Id $Cause');
+    }
     PushStatus();
   }
 
@@ -441,10 +502,11 @@ extension AppNSOFlow on AppController {
       return;
     }
     Accounts.removeAt(Index);
-    if (CurrentNSOId == Id) CurrentNSOId = Accounts.isEmpty ? null : Accounts.first.Id;
+    NormalizeCurrentAccount();
     NSOSessions.remove(Id);
     final Data = Map<String, dynamic>.from(Vault.Data);
     Data['nsoAccounts'] = Accounts.map((Item) => Item.ToMap()).toList();
+    Data['currentNSOAccountId'] = CurrentNSOId;
     if (Data['nsoSessions'] is Map) {
       final Sessions = Map<String, dynamic>.from(Data['nsoSessions'] as Map);
       Sessions.remove(Id);
