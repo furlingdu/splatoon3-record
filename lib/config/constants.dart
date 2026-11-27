@@ -14,6 +14,15 @@ abstract final class Config {
   static const int WorkPairWindowMs = 120000;
   static const int WorkFallbackMs = 600000;
   static const int CacheKeepMs = 13 * 60 * 1000;
+  /// Headroom the rolling cache volume must keep free. The recorder writes
+  /// 1.5-3 MB/s at 1080p/1440p 60fps, so a cache volume that creeps to zero
+  /// used to abort the session mid-match with a bare "0x80070070"
+  /// (ERROR_DISK_FULL) and lose the clip that was still recording.
+  static const int CacheReserveBytes = 1024 * 1024 * 1024;
+  /// Segments younger than this may still be needed by a match archive that is
+  /// waiting for its clip tail, so low-space reclaim leaves them alone. It is
+  /// also the shortest window a session can be sustained at.
+  static const int CacheReclaimKeepMs = 4 * 60 * 1000;
   static const int HighlightWaitMs = 12 * 60 * 1000;
   static const int HighlightRetryMs = 30000;
   static const int WorkStartLabel = 4;

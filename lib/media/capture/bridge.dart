@@ -105,6 +105,14 @@ class CaptureBridge {
     return await Channel.invokeMethod<int>('PreviewTexture') ?? -1;
   }
 
+  /// Free bytes on the volume that holds [Path]; null when the platform cannot
+  /// answer (the guard then stays off instead of blocking recording).
+  static Future<int?> FreeSpace(String Path) async {
+    final Raw = await Channel.invokeMethod<Map<dynamic, dynamic>>('FreeSpace', <String, dynamic>{'path': Path});
+    if (Raw == null) return null;
+    return (Raw['free'] as num?)?.toInt();
+  }
+
   static Future<Map<String, dynamic>> PreviewState() async {
     final Raw = await Channel.invokeMethod<Map<dynamic, dynamic>>('PreviewState');
     return Map<String, dynamic>.from(Raw ?? <dynamic, dynamic>{});

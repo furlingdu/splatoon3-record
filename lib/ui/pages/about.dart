@@ -6,6 +6,7 @@ import '../../app/controller.dart';
 import '../../config/system.dart';
 import '../../format/formats.dart';
 import '../../media/capture/mobile/mobileMedia.dart';
+import '../../media/capture/space.dart';
 import '../theme.dart';
 import '../controls.dart';
 import '../shell.dart';
@@ -91,6 +92,7 @@ class AboutPage extends StatelessWidget {
     final Accounts = Controller.Accounts;
     final Records = Controller.Archive.Matches;
     final FFmpegVersion = await Controller.FFmpeg.Version();
+    final CacheFree = await CacheSpace.Free(Controller.Directories.Cache);
     final Size = MediaQuery.sizeOf(Context);
     final Ratio = MediaQuery.devicePixelRatioOf(Context);
     final Insets = MediaQuery.paddingOf(Context);
@@ -176,6 +178,7 @@ class AboutPage extends StatelessWidget {
       '最新对局：${Records.isEmpty ? '无' : Formats.DateTimeText(Records.first.EndAt)}',
       '数据目录：${Controller.Directories.Root}',
       '缓存目录：${Controller.Directories.Cache}',
+      '缓存分区剩余：${CacheFree == null ? '未知' : CacheSpace.Text(CacheFree)}',
       '归档目录：${Controller.Directories.Videos}',
       '保存目录：${Settings.SaveDir.isEmpty ? '默认' : Settings.SaveDir}',
       '背景图片：${Settings.BackgroundPath.isEmpty ? '无' : Settings.BackgroundPath}',

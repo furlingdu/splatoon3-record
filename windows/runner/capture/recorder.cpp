@@ -17,6 +17,16 @@ constexpr LONGLONG TicksPerSecond = 10000000LL;
 constexpr size_t MaxQueuedBytes = 192ULL * 1024ULL * 1024ULL;
 constexpr size_t MaxQueuedItems = 240;
 
+// A full cache volume is by far the most common write failure and the bare
+// HRESULT ("0x80070070") told the user nothing about what to do next.
+std::string WriteErrorText(const char* Prefix, HRESULT Result) {
+  const std::string Text = std::string(Prefix) + "：" + FormatError(Result);
+  if (Result == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || Result == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL)) {
+    return Text + "（磁盘空间不足，请清理缓存目录后重新开始录制）";
+  }
+  return Text;
+}
+
 HRESULT CreateVideoOutput(const CaptureRecorder::Options& Config, long long Bitrate, IMFMediaType** Out) {
   IMFMediaType* Type = nullptr;
   HRESULT Result = MFCreateMediaType(&Type);
@@ -457,7 +467,7 @@ bool CaptureRecorder::WriteVideo(const std::shared_ptr<Frame>& Value, LONGLONG T
   const auto End = std::chrono::steady_clock::now();
   LastWriteDuration.store(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(End - Start).count()));
   if (FAILED(Result)) {
-    if (ErrorText != nullptr) *ErrorText = "写入视频帧失败：" + FormatError(Result);
+    if (ErrorText != nullptr) *ErrorText = WriteErrorText("写入视频帧失败", Result);
     return false;
   }
   Current->Written = true;
@@ -502,7 +512,7 @@ bool CaptureRecorder::WriteAudio(const std::vector<uint8_t>& Value, LONGLONG Tim
   const auto End = std::chrono::steady_clock::now();
   LastWriteDuration.store(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(End - Start).count()));
   if (FAILED(Result)) {
-    if (ErrorText != nullptr) *ErrorText = "写入音频数据失败：" + FormatError(Result);
+    if (ErrorText != nullptr) *ErrorText = WriteErrorText("写入音频数据失败", Result);
     return false;
   }
   Current->Written = true;
@@ -536,7 +546,7 @@ bool CaptureRecorder::CreateSegment(LONGLONG BaseQpc, LONGLONG DelayTicks, Segme
   Value.Path = BuildPath(DelayTicks);
   HRESULT Result = MFCreateFile(MF_ACCESSMODE_WRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, Value.Path.c_str(), &Value.ByteStream);
   if (FAILED(Result) || Value.ByteStream == nullptr) {
-    if (ErrorText != nullptr) *ErrorText = "无法创建录制文件：" + FormatError(Result);
+    if (ErrorText != nullptr) *ErrorText = WriteErrorText("无法创建录制文件", Result);
     Value.Close(true);
     return false;
   }

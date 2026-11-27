@@ -319,6 +319,27 @@ void CaptureHost::HandleMethod(const flutter::MethodCall<flutter::EncodableValue
     Result->Success(flutter::EncodableValue(Texture ? Texture->Id() : static_cast<int64_t>(-1)));
     return;
   }
+  // The rolling cache is written to one directory, so the UI needs to know how
+  // much room is left on that volume before it starts recording again.
+  if (Method == "FreeSpace") {
+    const auto* Map = Arguments == nullptr ? nullptr : std::get_if<flutter::EncodableMap>(Arguments);
+    const std::wstring Folder = FromUtf8(Map == nullptr ? std::string() : StringValue(*Map, "path"));
+    if (Folder.empty()) {
+      Result->Error("freespace", "缺少目录");
+      return;
+    }
+    ULARGE_INTEGER Available{};
+    ULARGE_INTEGER Total{};
+    if (!GetDiskFreeSpaceExW(Folder.c_str(), &Available, &Total, nullptr)) {
+      Result->Error("freespace", "无法读取磁盘剩余空间");
+      return;
+    }
+    flutter::EncodableMap Value;
+    Value[flutter::EncodableValue("free")] = flutter::EncodableValue(static_cast<int64_t>(Available.QuadPart));
+    Value[flutter::EncodableValue("total")] = flutter::EncodableValue(static_cast<int64_t>(Total.QuadPart));
+    Result->Success(flutter::EncodableValue(Value));
+    return;
+  }
   if (Method == "PreviewState") {
     flutter::EncodableMap Value;
     Value[flutter::EncodableValue("active")] = flutter::EncodableValue(SharedFrames && SharedFrames->IsActive() && SharedFrames->IsRecent(3000));

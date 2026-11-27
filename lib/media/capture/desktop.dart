@@ -11,6 +11,7 @@ import '../ffmpeg/ffmpegService.dart';
 import 'arguments.dart';
 import 'bridge.dart';
 import 'contract.dart';
+import 'space.dart';
 
 class CaptureService {
   CaptureService(this.Directories, this.FFmpeg) {
@@ -96,6 +97,16 @@ class CaptureService {
   }
 
   Future<void> Start(RecordSettings Value, {String? LiveUrl, bool Record = true}) async {
+    if (Record) {
+      final Blocked = await _CacheBlocked(Value);
+      if (Blocked != null) {
+        await Stop();
+        State.value = 'error';
+        Error.value = Blocked;
+        await Log('record blocked $Blocked');
+        return;
+      }
+    }
     if (Value.CaptureMode == 'rtmp' || !CaptureBridge.Supported) {
       await Stop();
       _StartState(Value, LiveUrl);
@@ -742,9 +753,10 @@ class CaptureService {
     return Result;
   }
 
-  Future<void> Sweep() async {
+  Future<void> Sweep({bool Reclaim = true}) async {
     final Cache = await Records();
-    final Cutoff = DateTime.now().millisecondsSinceEpoch - Config.CacheKeepMs;
+    final Now = DateTime.now().millisecondsSinceEpoch;
+    final Cutoff = Now - Config.CacheKeepMs;
     for (final Record in Cache) {
       if (Record.EndAt < Cutoff) {
         try {
@@ -752,6 +764,54 @@ class CaptureService {
         } catch (_) {}
       }
     }
+    if (Reclaim) await _Reclaim(Cache, Now);
+  }
+
+  /// The rolling window is bounded by the free space of the cache volume, not
+  /// only by [Config.CacheKeepMs]. 1440p60 grows ~3 MB/s, so a disk that creeps
+  /// to zero used to end the session mid-match with ERROR_DISK_FULL
+  /// (0x80070070); reclaiming the oldest segments keeps it recording instead.
+  Future<void> _Reclaim(List<VideoRecord> Cache, int Now) async {
+    final Start = await CacheSpace.Free(Directories.Cache);
+    if (Start == null || Start >= Config.CacheReserveBytes) return;
+    var Free = Start;
+    final Cutoff = Now - Config.CacheReclaimKeepMs;
+    var Removed = 0;
+    var Freed = 0;
+    for (final Record in Cache) {
+      if (Free >= Config.CacheReserveBytes) break;
+      // Segments younger than the reclaim window may still be needed by a match
+      // archive that is waiting for its tail, and the newest one is still open.
+      if (Record.EndAt > Cutoff) continue;
+      try {
+        final Size = await File(Record.FilePath).length();
+        await File(Record.FilePath).delete();
+        Free += Size;
+        Freed += Size;
+        Removed++;
+      } catch (_) {}
+    }
+    if (Removed > 0) await Log('cache reclaim removed=$Removed freed=${CacheSpace.Text(Freed)} free=${CacheSpace.Text(Free)}');
+    if (Removed == 0) await Log('cache space low free=${CacheSpace.Text(Free)}');
+  }
+
+  /// Why recording must not start on the cache volume, or null when there is
+  /// room for at least the shortest sustainable window. Refusing up front beats
+  /// losing a match clip later.
+  Future<String?> _CacheBlocked(RecordSettings Value) async {
+    // Only expired segments go here: reclaiming the fresh ones belongs to the
+    // recording timer, so a boot-time archive keeps the clips it was queued for.
+    await Sweep(Reclaim: false);
+    final Free = await CacheSpace.Free(Directories.Cache);
+    if (Free == null) return null;
+    final Blocked = CacheSpace.Blocked(Free, Value.Width, Value.Height, Value.Fps, Value.Quality, Directories.Cache);
+    if (Blocked != null) return Blocked;
+    final Full = CacheSpace.Full(Value.Width, Value.Height, Value.Fps, Value.Quality);
+    if (Free < Full) {
+      final Lasts = CacheSpace.Lasts(Free, Value.Width, Value.Height, Value.Fps, Value.Quality);
+      await Log('cache space low free=${CacheSpace.Text(Free)} full=${CacheSpace.Text(Full)} lasts=${Lasts.inMinutes}min');
+    }
+    return null;
   }
 
   Future<void> Dispose() async {
