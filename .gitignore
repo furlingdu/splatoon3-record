@@ -13,6 +13,7 @@
 *.swp
 .DS_Store
 .swifttmp/
+/packages/macos_capture/macos/.build/
 TestData/
 dist/
 /assets/tools/*

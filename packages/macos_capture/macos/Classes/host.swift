@@ -102,16 +102,20 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     var Result: [[String: Any]] = []
     for Format in Device.formats {
       let Size = CMVideoFormatDescriptionGetDimensions(Format.formatDescription)
-      let Range = Format.videoSupportedFrameRateRanges.first
-      let Fps = Int((Range?.maxFrameRate ?? 30).rounded())
-      let Key = "\(Size.width)x\(Size.height)@\(Fps)"
-      if !Seen.insert(Key).inserted { continue }
-      Result.append(["format": "nv12", "width": Int(Size.width), "height": Int(Size.height), "fps": Fps])
+      for Range in Format.videoSupportedFrameRateRanges {
+        let Duration = Range.minFrameDuration
+        guard Duration.isNumeric, CMTimeCompare(Duration, .zero) > 0 else { continue }
+        let Fps = max(1, Int((Double(Duration.timescale) / Double(Duration.value)).rounded()))
+        let Key = "\(Size.width)x\(Size.height)@\(Fps)"
+        if !Seen.insert(Key).inserted { continue }
+        Result.append(["format": "nv12", "width": Int(Size.width), "height": Int(Size.height), "fps": Fps])
+      }
     }
     return Result
   }
 
   func Prepare(DeviceId: String, Width: Int, Height: Int, Fps: Int, AudioDeviceId: String, AudioFifoPath: String, Completion: @escaping ([String: Any]?, String?) -> Void) {
+    Prepared = false
     guard let Device = Find(DeviceId) else {
       Completion(nil, "未找到采集设备")
       return
@@ -120,7 +124,10 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     Session.beginConfiguration()
     do {
       let Input = try AVCaptureDeviceInput(device: Device)
-      if let Old = VideoInput { Session.removeInput(Old) }
+      if let Old = VideoInput {
+        Session.removeInput(Old)
+        VideoInput = nil
+      }
       guard Session.canAddInput(Input) else {
         Session.commitConfiguration()
         Completion(nil, "无法打开采集设备")
@@ -133,28 +140,18 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
       Completion(nil, "无法打开采集设备")
       return
     }
-    var UseFps = max(1, Fps)
-    if let Format = PickFormat(Device, Width, Height) {
-      do {
-        try Device.lockForConfiguration()
-        Device.activeFormat = Format
-        if let Range = Format.videoSupportedFrameRateRanges.first {
-          UseFps = min(UseFps, max(1, Int(Range.maxFrameRate.rounded())))
-        }
-        let Duration = CMTime(value: 1, timescale: CMTimeScale(UseFps))
-        Device.activeVideoMinFrameDuration = Duration
-        Device.activeVideoMaxFrameDuration = Duration
-        Device.unlockForConfiguration()
-      } catch {
-      }
-    }
     VideoOutput.videoSettings = [
       kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
     ]
     VideoOutput.alwaysDiscardsLateVideoFrames = true
     VideoOutput.setSampleBufferDelegate(self, queue: Queue)
     if !Session.outputs.contains(VideoOutput) {
-      if Session.canAddOutput(VideoOutput) { Session.addOutput(VideoOutput) }
+      guard Session.canAddOutput(VideoOutput) else {
+        Session.commitConfiguration()
+        Completion(nil, "无法创建采集视频输出")
+        return
+      }
+      Session.addOutput(VideoOutput)
     }
     AudioFifo = ""
     if let AudioDevice = FindAudio(AudioDeviceId), !AudioDeviceId.isEmpty {
@@ -198,35 +195,68 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         Session.removeOutput(AudioOutput)
       }
     }
+    guard Session.canSetSessionPreset(.inputPriority) else {
+      Session.commitConfiguration()
+      Completion(nil, "采集设备不支持原始视频格式")
+      return
+    }
+    Session.sessionPreset = .inputPriority
+    guard let Selection = PickFormat(Device, Width, Height, Fps) else {
+      Session.commitConfiguration()
+      Completion(nil, "未找到采集设备支持的视频格式和帧率")
+      return
+    }
+    if let Error = Configure(Device, Selection.Format, Selection.Duration) {
+      Session.commitConfiguration()
+      OnLog?(Error)
+      Completion(nil, Error)
+      return
+    }
     Session.commitConfiguration()
+    let Duration = Device.activeVideoMinFrameDuration
+    guard Duration.isNumeric, CMTimeCompare(Duration, .zero) > 0 else {
+      Completion(nil, "采集设备返回了无效的视频帧时长")
+      return
+    }
+    let UseFps = max(1, Int((Double(Duration.timescale) / Double(Duration.value)).rounded()))
     let Size = CMVideoFormatDescriptionGetDimensions(Device.activeFormat.formatDescription)
     self.Width = Int(Size.width)
     self.Height = Int(Size.height)
     self.Fps = UseFps
     Prepared = true
+    OnLog?("macOS capture requested=\(Width)x\(Height)@\(Fps) actual=\(self.Width)x\(self.Height)@\(Duration.timescale)/\(Duration.value)")
     Completion([
       "width": self.Width,
       "height": self.Height,
       "fps": UseFps,
-      "fpsNum": UseFps,
-      "fpsDen": 1,
+      "fpsNum": Int(Duration.timescale),
+      "fpsDen": Int(Duration.value),
       "format": "nv12",
       "audioFifo": AudioFifo,
     ], nil)
   }
 
-  private func PickFormat(_ Device: AVCaptureDevice, _ Width: Int, _ Height: Int) -> AVCaptureDevice.Format? {
-    var Best: AVCaptureDevice.Format?
-    var BestScore = Int.max
-    for Format in Device.formats {
+  private func PickFormat(_ Device: AVCaptureDevice, _ Width: Int, _ Height: Int, _ Fps: Int) -> (Format: AVCaptureDevice.Format, Duration: CMTime)? {
+    let Formats = Device.formats
+    let Options = Formats.map { Format -> MacCaptureFormatOption in
       let Size = CMVideoFormatDescriptionGetDimensions(Format.formatDescription)
-      let Score = abs(Int(Size.width) - Width) + abs(Int(Size.height) - Height)
-      if Score < BestScore {
-        BestScore = Score
-        Best = Format
+      let Ranges = Format.videoSupportedFrameRateRanges.map {
+        MacCaptureFrameRateRange(MinDuration: $0.minFrameDuration, MaxDuration: $0.maxFrameDuration)
       }
+      return MacCaptureFormatOption(Width: Int(Size.width), Height: Int(Size.height), Ranges: Ranges)
     }
-    return Best
+    guard let Selection = MacCaptureFormatSelector.Pick(Options, Width: Width, Height: Height, Fps: Fps) else { return nil }
+    return (Formats[Selection.Index], Selection.Duration)
+  }
+
+  private func Configure(_ Device: AVCaptureDevice, _ Format: AVCaptureDevice.Format, _ Duration: CMTime) -> String? {
+    do {
+      try Device.lockForConfiguration()
+      defer { Device.unlockForConfiguration() }
+      return MacCaptureConfiguration.configure(device: Device, format: Format, duration: Duration)
+    } catch {
+      return "无法配置采集设备：\(error.localizedDescription)"
+    }
   }
 
   func StartNative(Directory: String, Quality: Int, SegmentSeconds: Int, Audio: Bool, Monitor: Bool, Completion: @escaping (String?) -> Void) {
