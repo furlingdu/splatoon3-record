@@ -195,12 +195,6 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         Session.removeOutput(AudioOutput)
       }
     }
-    guard Session.canSetSessionPreset(.inputPriority) else {
-      Session.commitConfiguration()
-      Completion(nil, "采集设备不支持原始视频格式")
-      return
-    }
-    Session.sessionPreset = .inputPriority
     guard let Selection = PickFormat(Device, Width, Height, Fps) else {
       Session.commitConfiguration()
       Completion(nil, "未找到采集设备支持的视频格式和帧率")
