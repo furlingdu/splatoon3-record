@@ -12,7 +12,7 @@ let package = Package(
       name: "MacCaptureFormat",
       path: "Classes",
       exclude: ["host.swift", "plugin.swift", "recorder.swift", "texture.swift", "captureConfiguration.h", "captureConfiguration.m"],
-      sources: ["captureFormat.swift"]
+      sources: ["captureFormat.swift", "captureStart.swift"]
     ),
     .testTarget(
       name: "MacCaptureFormatTests",

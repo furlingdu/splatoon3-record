@@ -128,6 +128,8 @@ jobs:
         run: flutter pub get
       - name: Analyze macOS build sources
         run: flutter analyze
+      - name: Verify cached encoder permissions without UI
+        run: flutter test --no-pub test/encoderTest.dart --plain-name 'Repair cached encoder execute permission'
       - name: Test macOS capture format selection
         run: swift test --package-path packages/macos_capture/macos
       - name: Build macOS app

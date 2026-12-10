@@ -78,4 +78,24 @@ void main() {
     expect(FileRef.path.endsWith('.tmp'), false);
     await Temp.delete(recursive: true);
   }, timeout: const Timeout(Duration(minutes: 5)));
+  test('Repair cached encoder execute permission', () async {
+    final Temp = await Directory.systemTemp.createTemp('s3r-permission-');
+    try {
+      final Directories = AppDirectories(Root: Temp.path);
+      await Directories.Create();
+      final Service = FFmpegService(Directories);
+      final Path = await Service.Ensure();
+      expect((await Process.run('/bin/chmod', <String>['644', Path])).exitCode, 0);
+      expect(File(Path).statSync().mode & 0x49, 0);
+      final Reused = await FFmpegService(Directories).Ensure();
+      expect(Reused, Path);
+      expect(File(Reused).statSync().mode & 0x49, isNot(0));
+      expect((await Process.run(Reused, <String>['-version'])).exitCode, 0);
+      expect((await Process.run('/bin/chmod', <String>['644', Path])).exitCode, 0);
+      expect(await Service.Ensure(), Path);
+      expect(File(Path).statSync().mode & 0x49, 0x49);
+    } finally {
+      await Temp.delete(recursive: true);
+    }
+  }, skip: Platform.isWindows, timeout: const Timeout(Duration(minutes: 2)));
 }

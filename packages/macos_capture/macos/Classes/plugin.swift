@@ -38,14 +38,13 @@ public final class MacCapturePlugin: NSObject, FlutterPlugin, FlutterStreamHandl
           }
         }
       }
-    case "StartNative":
-      let Directory = Arguments["directory"] as? String ?? ""
-      let Quality = Arguments["quality"] as? Int ?? 28
-      let SegmentSeconds = Arguments["segmentSeconds"] as? Int ?? 600
-      let Audio = Arguments["audio"] as? Bool ?? false
-      let Monitor = Arguments["monitor"] as? Bool ?? false
+    case "Start", "StartNative":
+      guard let Request = MacCaptureStartRequest.Parse(call.method, Arguments: Arguments) else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
       DispatchQueue.global(qos: .userInitiated).async {
-        self.Host.StartNative(Directory: Directory, Quality: Quality, SegmentSeconds: SegmentSeconds, Audio: Audio, Monitor: Monitor) { Error in
+        let Completion: (String?) -> Void = { Error in
           DispatchQueue.main.async {
             if let Error = Error {
               result(FlutterError(code: "capture", message: Error, details: nil))
@@ -54,19 +53,11 @@ public final class MacCapturePlugin: NSObject, FlutterPlugin, FlutterStreamHandl
             result(nil)
           }
         }
-      }
-    case "Start":
-      let Exe = Arguments["exe"] as? String ?? ""
-      let Args = Arguments["args"] as? [String] ?? []
-      DispatchQueue.global(qos: .userInitiated).async {
-        self.Host.Start(Exe: Exe, Args: Args) { Error in
-          DispatchQueue.main.async {
-            if let Error = Error {
-              result(FlutterError(code: "capture", message: Error, details: nil))
-              return
-            }
-            result(nil)
-          }
+        switch Request {
+        case let .Native(Directory, Quality, SegmentSeconds, Audio, Monitor):
+          self.Host.StartNative(Directory: Directory, Quality: Quality, SegmentSeconds: SegmentSeconds, Audio: Audio, Monitor: Monitor, Completion: Completion)
+        case let .Process(Exe, Args):
+          self.Host.Start(Exe: Exe, Args: Args, Completion: Completion)
         }
       }
     case "Monitor":

@@ -49,7 +49,10 @@ class FFmpegService {
   Future<String> Ensure() {
     if (PlatformInfo.Mobile) return Future<String>.value('');
     final Cached = _Path;
-    if (Cached != null && (Cached == 'ffmpeg' || File(Cached).existsSync())) return Future<String>.value(Cached);
+    if (Cached != null && (Cached == 'ffmpeg' ||
+        (File(Cached).existsSync() && (Platform.isWindows || File(Cached).statSync().mode & 0x49 == 0x49)))) {
+      return Future<String>.value(Cached);
+    }
     final Pending = _Extracting;
     if (Pending != null) return Pending;
     final Task = _Extract();
@@ -63,29 +66,36 @@ class FFmpegService {
     final Asset = Platform.isWindows ? Config.FFmpegAsset : Config.FFmpegAssetUnix;
     final Name = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
     final Target = '${Directories.Cache}${Platform.pathSeparator}Tools${Platform.pathSeparator}$Name';
+    ByteData? Data;
     try {
-      final Data = await rootBundle.load(Asset);
-      if (Data.lengthInBytes > 1000000) {
-        final FileRef = File(Target);
-        if (!FileRef.existsSync() || FileRef.lengthSync() != Data.lengthInBytes) {
-          await FileRef.parent.create(recursive: true);
-          final Temp = File('$Target.$pid.tmp');
+      Data = await rootBundle.load(Asset);
+    } catch (_) {}
+    if (Data != null && Data.lengthInBytes > 1000000) {
+      final FileRef = File(Target);
+      if (!FileRef.existsSync() || FileRef.lengthSync() != Data.lengthInBytes) {
+        await FileRef.parent.create(recursive: true);
+        final Temp = File('$Target.$pid.tmp');
+        try {
+          await Temp.writeAsBytes(Data.buffer.asUint8List(Data.offsetInBytes, Data.lengthInBytes), flush: true);
+          await Temp.rename(Target);
+        } catch (_) {
           try {
-            await Temp.writeAsBytes(Data.buffer.asUint8List(Data.offsetInBytes, Data.lengthInBytes), flush: true);
-            await Temp.rename(Target);
-          } catch (_) {
-            try {
-              await Temp.delete();
-            } catch (_) {}
-          }
-          if (!Platform.isWindows) await Process.run('chmod', <String>['755', Target]);
-        }
-        if (File(Target).existsSync()) {
-          _Path = Target;
-          return Target;
+            await Temp.delete();
+          } catch (_) {}
+          rethrow;
         }
       }
-    } catch (_) {}
+      if (File(Target).existsSync()) {
+        if (!Platform.isWindows) {
+          final Permission = await Process.run('/bin/chmod', <String>['755', Target]);
+          if (Permission.exitCode != 0) {
+            throw StateError('无法设置编码器执行权限（$Target）：${Permission.stderr}'.trim());
+          }
+        }
+        _Path = Target;
+        return Target;
+      }
+    }
     if (!Platform.isWindows) {
       final Probe = await Process.run('ffmpeg', <String>['-version'], stdoutEncoding: OutputEncoding, stderrEncoding: OutputEncoding);
       if (Probe.exitCode != 0) throw StateError('未找到 ffmpeg，请先安装并加入 PATH');

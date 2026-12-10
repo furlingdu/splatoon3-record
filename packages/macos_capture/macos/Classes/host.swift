@@ -294,6 +294,19 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
       Completion("采集设备未准备")
       return
     }
+    guard !Exe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      Completion("编码器路径为空，无法启动外部编码进程")
+      return
+    }
+    var IsDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: Exe, isDirectory: &IsDirectory), !IsDirectory.boolValue else {
+      Completion("编码器文件不存在或路径是目录：\(Exe)")
+      return
+    }
+    guard FileManager.default.isExecutableFile(atPath: Exe) else {
+      Completion("编码器文件没有执行权限：\(Exe)")
+      return
+    }
     NativeMode = false
     Recorder = nil
     let Task = Process()
@@ -317,7 +330,7 @@ final class MacCaptureHost: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     do {
       try Task.run()
     } catch {
-      Completion("无法启动编码进程：\(error.localizedDescription)")
+      Completion("无法启动编码进程（\(Exe)）：\(error.localizedDescription)")
       return
     }
     ProcessRef = Task
